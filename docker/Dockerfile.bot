@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1.6
+FROM python:3.13-slim AS base
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    POETRY_VERSION=1.7.1 \
+    POETRY_NO_INTERACTION=1 \
+    POETRY_VIRTUALENVS_CREATE=false \
+    PIP_NO_CACHE_DIR=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        libpq5 \
+        libmagic1 \
+        tesseract-ocr \
+        tesseract-ocr-uzb \
+        tesseract-ocr-rus \
+        tesseract-ocr-eng \
+        libgl1 \
+        libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir "poetry==${POETRY_VERSION}"
+
+WORKDIR /app
+
+COPY pyproject.toml poetry.lock* /app/
+RUN poetry install --no-root --without dev --no-interaction \
+    || poetry install --no-root --no-interaction
+
+COPY app /app/app
+COPY scripts /app/scripts
+
+RUN useradd -ms /bin/bash app && mkdir -p /app/sessions /app/logs \
+    && chown -R app:app /app
+USER app
+
+CMD ["python", "-m", "app.bot_main"]

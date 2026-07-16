@@ -1,0 +1,107 @@
+"""Centralized settings loaded from .env via Pydantic."""
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=True,
+        extra="ignore",
+    )
+
+    # App
+    APP_NAME: str = "Mandarin Cargo AI"
+    APP_VERSION: str = "1.0.0"
+    DEBUG: bool = False
+    SECRET_KEY: str = Field(..., min_length=16)
+    FERNET_KEY: str = ""
+
+    # PostgreSQL
+    DATABASE_URL: str
+    DATABASE_POOL_SIZE: int = 10
+    DATABASE_MAX_OVERFLOW: int = 20
+
+    # Redis
+    REDIS_URL: str
+
+    # Telegram
+    TELEGRAM_API_ID: int
+    TELEGRAM_API_HASH: str
+    TELEGRAM_SESSION_NAME: str = "mandarin_cargo"
+    TELEGRAM_PHONE_NUMBER: str
+    ADMIN_GROUP_ID: int
+
+    # Embedding
+    EMBEDDING_PROVIDER: Literal["openai", "gemini", "kimi", "ollama", "local"] = "openai"
+    EMBEDDING_MODEL: str = "text-embedding-3-small"
+    EMBEDDING_DIMENSION: int = 1536
+    SIMILARITY_THRESHOLD: float = 0.82
+
+    # OpenAI
+    OPENAI_API_KEY: str = ""
+    OPENAI_BASE_URL: str = ""  # leave empty for default api.openai.com
+
+    # Gemini (Google AI Studio)
+    GEMINI_API_KEY: str = ""
+    GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"  # supports outputDimensionality
+    GEMINI_CHAT_MODEL: str = "gemini-2.5-pro"  # top quality for query rewriting
+
+    # Conversation context
+    CONTEXT_HISTORY_TURNS: int = 6
+    CONTEXT_REWRITE_ENABLED: bool = True
+    CONTEXT_RESOLVER_PROVIDER: Literal["gemini", "ollama", "openai"] = "gemini"
+
+    # Ollama (local LLM — http://localhost:11434)
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_EMBEDDING_MODEL: str = "nomic-embed-text"
+    OLLAMA_CHAT_MODEL: str = "qwen2.5:7b"
+
+    # Kimi (Moonshot AI — OpenAI-compatible)
+    KIMI_API_KEY: str = ""
+    KIMI_BASE_URL: str = "https://api.moonshot.ai/v1"
+    KIMI_EMBEDDING_MODEL: str = "moonshot-v1-8k"
+
+    # Local sentence-transformers fallback
+    LOCAL_EMBEDDING_MODEL: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+
+    # Celery
+    CELERY_BROKER_URL: str
+    CELERY_RESULT_BACKEND: str
+
+    # TTLs
+    REDIS_SESSION_TTL: int = 86400
+    PENDING_QUESTION_TTL: int = 604800
+    EMBED_CACHE_TTL: int = 3600
+    MAX_MESSAGES_PER_MINUTE: int = 10
+
+    # Logging
+    LOG_LEVEL: str = "INFO"
+    LOG_DIR: str = "logs"
+    LOG_JSON: bool = False
+
+    # API
+    API_HOST: str = "0.0.0.0"
+    API_PORT: int = 8000
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRE_MINUTES: int = 1440
+    CORS_ORIGINS: str = "*"
+
+    # Admin panel login (used by /api/v1/auth/login + /admin SPA)
+    ADMIN_USERNAME: str = "admin"
+    ADMIN_PASSWORD: str = "admin"
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]
