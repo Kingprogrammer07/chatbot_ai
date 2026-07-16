@@ -18,6 +18,12 @@ def test_russian_dominant_cyrillic():
     assert d.detect("Сколько стоит доставка?") == Language.RUSSIAN
 
 
+def test_uzbek_cyrillic_without_marker_letters():
+    d = LanguageDetector()
+    # No ЎўҚқ marker letters, but Uzbek-Cyrillic words → uz_cyr, not Russian.
+    assert d.detect("Салом, ёрдам керак") == Language.UZBEK_CYRILLIC
+
+
 def test_english_words():
     d = LanguageDetector()
     assert d.detect("How much is delivery?") == Language.ENGLISH

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt
 from cryptography.fernet import Fernet, InvalidToken
@@ -23,7 +23,7 @@ def _fernet() -> Fernet:
 
 
 def encrypt_value(plaintext: str) -> str:
-    if plaintext is None:
+    if not plaintext:  # None or empty — nothing to encrypt (mirrors decrypt_value)
         return ""
     token = _fernet().encrypt(plaintext.encode("utf-8"))
     return token.decode("utf-8")
@@ -40,10 +40,10 @@ def decrypt_value(token: str) -> str:
 
 def create_access_token(subject: str, expires_minutes: int | None = None) -> str:
     settings = get_settings()
-    expire = datetime.now(timezone.utc) + timedelta(
+    expire = datetime.now(UTC) + timedelta(
         minutes=expires_minutes or settings.JWT_EXPIRE_MINUTES
     )
-    payload = {"sub": subject, "exp": expire, "iat": datetime.now(timezone.utc)}
+    payload = {"sub": subject, "exp": expire, "iat": datetime.now(UTC)}
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 

@@ -29,6 +29,9 @@ class IUserRepository(ABC):
     async def mark_introduced(self, telegram_id: int) -> None: ...
 
     @abstractmethod
+    async def set_blocked(self, telegram_id: int, is_blocked: bool) -> None: ...
+
+    @abstractmethod
     async def increment_message_count(self, telegram_id: int) -> None: ...
 
     @abstractmethod

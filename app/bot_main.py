@@ -10,6 +10,7 @@ from app.services.ai.context_resolver import build_context_resolver
 from app.services.ai.embedding_service import build_embedding_service
 from app.services.ai.intent_classifier import IntentClassifier
 from app.services.ai.language_detector import LanguageDetector
+from app.services.ai.translator import build_translator
 from app.services.external.api_caller import APICaller
 from app.services.external.tracking_service import ExternalAPIService
 from app.services.knowledge.brain_service import BrainService
@@ -77,7 +78,10 @@ async def run() -> None:
         context_resolver=context_resolver,
     )
 
-    learning_service = LearningService(embedding_service=embedding_service)
+    learning_service = LearningService(
+        embedding_service=embedding_service,
+        translator=build_translator(),
+    )
 
     guide_service = AdminGuideService(
         client=client,

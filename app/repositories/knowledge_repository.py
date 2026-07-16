@@ -4,9 +4,10 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import desc, func, or_, select, update
+from sqlalchemy import desc, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.db.models.knowledge import KnowledgeBase
 from app.repositories.interfaces.i_knowledge_repository import IKnowledgeRepository
 
@@ -42,6 +43,11 @@ class KnowledgeRepository(IKnowledgeRepository):
     async def find_similar(
         self, embedding: list[float], threshold: float, limit: int = 5
     ) -> list[dict[str, Any]]:
+        # Raise the HNSW candidate list (scoped to this transaction) so recall
+        # doesn't silently degrade as the KB grows. ef is an int from config,
+        # inlined because SET does not accept bind parameters.
+        ef = int(get_settings().SIMILARITY_EF_SEARCH)
+        await self.session.execute(text(f"SET LOCAL hnsw.ef_search = {ef}"))
         # Cosine distance via <=>; similarity = 1 - distance.
         distance = KnowledgeBase.question_embedding.cosine_distance(embedding)
         stmt = (

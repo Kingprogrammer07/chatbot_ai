@@ -57,7 +57,8 @@ def register_media_handler(
 
 
 def _media_size(message: Message) -> int | None:
-    for attr in ("photo", "document", "video", "audio"):
+    # Only photos/documents reach this handler (see private_media_filter).
+    for attr in ("photo", "document"):
         m = getattr(message, attr, None)
         if m is not None:
             return getattr(m, "file_size", None)

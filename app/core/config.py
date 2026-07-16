@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "Mandarin Cargo AI"
     APP_VERSION: str = "1.0.0"
     DEBUG: bool = False
-    SECRET_KEY: str = Field(..., min_length=16)
+    SECRET_KEY: str = Field(..., min_length=32)  # >=32 bytes for HS256 JWT signing
     FERNET_KEY: str = ""
 
     # PostgreSQL
@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "text-embedding-3-small"
     EMBEDDING_DIMENSION: int = 1536
     SIMILARITY_THRESHOLD: float = 0.82
+    # HNSW candidate list size for similarity search. Higher = better recall,
+    # slightly more CPU. The Postgres default (40) silently drops recall as the
+    # KB grows; scope this per-query via SET LOCAL in find_similar.
+    SIMILARITY_EF_SEARCH: int = 100
 
     # OpenAI
     OPENAI_API_KEY: str = ""
@@ -57,6 +61,12 @@ class Settings(BaseSettings):
     CONTEXT_HISTORY_TURNS: int = 6
     CONTEXT_REWRITE_ENABLED: bool = True
     CONTEXT_RESOLVER_PROVIDER: Literal["gemini", "ollama", "openai"] = "gemini"
+
+    # Multilingual learning — translate admin-taught Q/A into all 4 languages so
+    # the same question in any language matches. Falls back to original-only when
+    # disabled or the selected provider has no API key.
+    TRANSLATION_ENABLED: bool = True
+    TRANSLATION_PROVIDER: Literal["gemini", "ollama", "openai"] = "gemini"
 
     # Ollama (local LLM — http://localhost:11434)
     OLLAMA_BASE_URL: str = "http://localhost:11434"

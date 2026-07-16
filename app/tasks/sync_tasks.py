@@ -1,17 +1,17 @@
 """Passive group learning + bot status heartbeat. Phase 4 surface — placeholder logic."""
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.core.celery_app import celery_app
 from app.core.logging import logger
 from app.core.redis_client import Keys, get_redis
+from app.tasks import run_task
 
 
 async def _async_heartbeat() -> str:
     redis = get_redis()
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
     await redis.set(Keys.BOT_STATUS, now_iso, ex=120)
     return now_iso
 
@@ -19,7 +19,7 @@ async def _async_heartbeat() -> str:
 @celery_app.task(name="app.tasks.sync_tasks.heartbeat")
 def heartbeat() -> str:
     try:
-        return asyncio.run(_async_heartbeat())
+        return run_task(_async_heartbeat())
     except Exception as e:
         logger.error(f"heartbeat failed: {e}")
         return ""

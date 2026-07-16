@@ -1,39 +1,82 @@
 """Admin reply → KB row. Single responsibility."""
 from __future__ import annotations
 
+import asyncio
+import json
 from typing import TYPE_CHECKING
 from uuid import UUID
-
-import json
 
 from app.core.database import db_session
 from app.core.logging import logger
 from app.core.redis_client import Channels, get_redis, pending_msg_key, publish
 from app.repositories.knowledge_repository import KnowledgeRepository
 from app.repositories.pending_repository import PendingRepository
-from app.services.ai.language import Language
+from app.services.ai.language import (
+    SUPPORTED,
+    Language,
+    kb_answer_field,
+    kb_question_field,
+)
 
 if TYPE_CHECKING:
     from app.services.ai.interfaces.i_embedding_service import IEmbeddingService
+    from app.services.ai.interfaces.i_translator import ITranslator
 
 
-def _kb_payload_from_pending(
-    pending: dict, answer: str, embedding: list[float], admin_username: str
-) -> dict:
-    """Build a knowledge_base row from the pending question + admin answer.
-
-    The original-language fields are populated; other languages stay NULL until a
-    background translation pass fills them in. Embedding is computed from the
-    original question so semantic search keys off the user's own phrasing.
-    """
-    lang_value = pending["original_language"]
+def _pending_language(pending: dict) -> Language:
     try:
-        language = Language(lang_value)
-    except ValueError:
-        language = Language.UZBEK_LATIN
+        language = Language(pending["original_language"])
+    except (ValueError, KeyError):
+        return Language.UZBEK_LATIN
+    return language if language in SUPPORTED else Language.UZBEK_LATIN
+
+
+def _unique_nonempty(values: object, *, fallback: str) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for v in values:  # type: ignore[union-attr]
+        text = (v or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return out or [fallback]
+
+
+async def build_multilingual_kb_payload(
+    *,
+    pending: dict,
+    answer: str,
+    admin_username: str,
+    translator: ITranslator,
+    embedding_service: IEmbeddingService,
+) -> dict | None:
+    """Build a knowledge_base row, translating the Q/A into all supported languages.
+
+    The question + answer are translated into uz / uz_cyr / ru / en (best-effort;
+    any language the translator can't produce is simply left NULL). The embedding is
+    computed from the combined question variants so a query in any language can match.
+    Returns None if embedding fails. With the NullTranslator this reduces to the
+    original-language-only behavior.
+    """
+    original_q = pending["original_message"]
+    language = _pending_language(pending)
+
+    # Best-effort translation of both the question and the answer, concurrently.
+    q_by_lang, a_by_lang = await asyncio.gather(
+        translator.translate_all(text=original_q, source=language),
+        translator.translate_all(text=answer, source=language),
+    )
+
+    # Embed the combined (deduplicated) question variants for cross-language recall.
+    combined_question = "\n".join(_unique_nonempty(q_by_lang.values(), fallback=original_q))
+    try:
+        embedding = await embedding_service.embed(combined_question)
+    except Exception as e:
+        logger.error(f"Embedding failed during learning: {e}")
+        return None
 
     payload: dict = {
-        "question_original": pending["original_message"],
+        "question_original": original_q,
         "question_embedding": embedding,
         "source": "admin_taught",
         "confidence_score": 1.0,
@@ -42,29 +85,35 @@ def _kb_payload_from_pending(
         "created_by": admin_username,
         "updated_by": admin_username,
     }
+    for lang, q_text in q_by_lang.items():
+        field = kb_question_field(lang)
+        if field and q_text:
+            payload[field] = q_text
+    for lang, a_text in a_by_lang.items():
+        field = kb_answer_field(lang)
+        if field and a_text:
+            payload[field] = a_text
 
-    if language is Language.UZBEK_LATIN:
-        payload["question_uz"] = pending["original_message"]
-        payload["answer_uz"] = answer
-    elif language is Language.UZBEK_CYRILLIC:
-        payload["question_uz_cyr"] = pending["original_message"]
-        payload["answer_uz_cyr"] = answer
-    elif language is Language.RUSSIAN:
-        payload["question_ru"] = pending["original_message"]
-        payload["answer_ru"] = answer
-    elif language is Language.ENGLISH:
-        payload["question_en"] = pending["original_message"]
-        payload["answer_en"] = answer
-    else:
-        payload["question_uz"] = pending["original_message"]
-        payload["answer_uz"] = answer
+    # Guarantee the source-language columns are always present, even if the
+    # translator returned nothing.
+    src_q = kb_question_field(language)
+    if src_q and not payload.get(src_q):
+        payload[src_q] = original_q
+    src_a = kb_answer_field(language)
+    if src_a and not payload.get(src_a):
+        payload[src_a] = answer
 
     return payload
 
 
 class LearningService:
-    def __init__(self, embedding_service: "IEmbeddingService") -> None:
+    def __init__(
+        self,
+        embedding_service: IEmbeddingService,
+        translator: ITranslator,
+    ) -> None:
         self.embedding_service = embedding_service
+        self.translator = translator
 
     async def learn_from_admin_reply(
         self,
@@ -105,21 +154,19 @@ class LearningService:
             )
             return None
 
-        # 2. Embed the original question.
-        try:
-            embedding = await self.embedding_service.embed(pending["original_message"])
-        except Exception as e:
-            logger.error(f"Embedding failed during learning: {e}")
+        # 2. Build the multilingual KB row (translate Q/A into all languages + embed).
+        #    Degrades to original-language only when translation is unavailable.
+        kb_data = await build_multilingual_kb_payload(
+            pending=pending,
+            answer=admin_reply_text.strip(),
+            admin_username=admin_username,
+            translator=self.translator,
+            embedding_service=self.embedding_service,
+        )
+        if kb_data is None:
             return None
 
         # 3. Insert KB row + mark pending answered.
-        kb_data = _kb_payload_from_pending(
-            pending=pending,
-            answer=admin_reply_text.strip(),
-            embedding=embedding,
-            admin_username=admin_username,
-        )
-
         async with db_session() as session:
             kb_repo = KnowledgeRepository(session)
             knowledge = await kb_repo.create(kb_data)

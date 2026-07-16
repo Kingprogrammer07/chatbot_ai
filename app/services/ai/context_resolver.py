@@ -26,6 +26,11 @@ from app.services.ai.interfaces.i_context_resolver import IContextResolver
 from app.services.ai.language import Language
 
 
+def _redact(msg: str) -> str:
+    """Strip API keys (e.g. ?key=... in Gemini URLs) from anything we log."""
+    return re.sub(r"(key=)[^&\s'\"]+", r"\1***", msg)
+
+
 # Words / patterns that strongly hint at a follow-up that needs prior context.
 _FOLLOWUP_HINTS = {
     # Uzbek
@@ -87,12 +92,8 @@ def needs_rewrite(message: str) -> bool:
     first = words[0].lower().strip(",.?!;:")
     if first in _FOLLOWUP_HINTS:
         return True
-    # No question word + no standalone marker → probably follow-up
-    if "?" not in text and not _STANDALONE_HINTS.search(text):
-        # short-ish ambiguous reply
-        if len(words) <= 6:
-            return True
-    return False
+    # No question word, no standalone marker, and short-ish → likely a follow-up.
+    return "?" not in text and not _STANDALONE_HINTS.search(text) and len(words) <= 6
 
 
 def _format_history(history: list[dict[str, Any]]) -> str:
@@ -162,10 +163,10 @@ class GeminiContextResolver(IContextResolver):
                     return msg
                 data = resp.json()
         except httpx.HTTPError as e:
-            logger.warning(f"context resolver HTTP error: {e}")
+            logger.warning(f"context resolver HTTP error: {_redact(str(e))}")
             return msg
         except Exception as e:
-            logger.warning(f"context resolver failed: {e}")
+            logger.warning(f"context resolver failed: {_redact(str(e))}")
             return msg
 
         rewritten = _extract_text(data).strip().strip('"').strip()

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -73,11 +73,20 @@ class PendingRepository(IPendingRepository):
                 status="answered",
                 admin_answer=answer,
                 answered_by=answered_by,
-                answered_at=datetime.now(timezone.utc),
+                answered_at=datetime.now(UTC),
                 knowledge_id=knowledge_id,
             )
         )
         await self.session.flush()
+
+    async def mark_cancelled(self, pending_id: UUID) -> bool:
+        result = await self.session.execute(
+            update(PendingQuestion)
+            .where(PendingQuestion.id == pending_id)
+            .values(status="cancelled", answered_at=datetime.now(UTC))
+        )
+        await self.session.flush()
+        return bool(result.rowcount)
 
     async def list(
         self,
@@ -97,7 +106,7 @@ class PendingRepository(IPendingRepository):
         return [_to_dict(r) for r in rows], int(total)
 
     async def cleanup_expired(self) -> int:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         # Mark waiting rows whose expires_at has passed.
         result = await self.session.execute(
             update(PendingQuestion)

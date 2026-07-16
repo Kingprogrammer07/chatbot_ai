@@ -25,6 +25,9 @@ class IPendingRepository(ABC):
     ) -> None: ...
 
     @abstractmethod
+    async def mark_cancelled(self, pending_id: UUID) -> bool: ...
+
+    @abstractmethod
     async def list(
         self,
         *,

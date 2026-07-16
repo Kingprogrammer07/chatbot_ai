@@ -64,6 +64,8 @@ pytest-cov = ">=5.0,<7.0"
 ruff = ">=0.6,<1.0"
 mypy = ">=1.11,<2.0"
 black = ">=24.8,<26.0"
+poethepoet = ">=0.27,<1.0"
+pre-commit = ">=3.7,<5.0"
 
 [tool.poetry.extras]
 local-embedding = ["sentence-transformers"]
@@ -78,8 +80,16 @@ build-backend = "poetry.core.masonry.api"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+[tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "ASYNC"]
-ignore = ["E501"]
+# B008: FastAPI's Depends()/Query() default-argument idiom is intentional.
+# ASYNC109/ASYNC240: timeout params and sync pathlib in scripts are deliberate.
+# UP042/N818/SIM105: enum-base, exception-name, and suppress rewrites not worth the churn.
+ignore = ["E501", "B008", "ASYNC109", "ASYNC240", "SIM105", "UP042", "N818"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["N805", "F841"]
 
 [tool.black]
 line-length = 100
@@ -96,3 +106,25 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 addopts = "-v --tb=short"
+
+# Cross-platform task runner: `poetry run poe <task>` (works in PowerShell).
+[tool.poe.tasks]
+dev-api = "uvicorn app.api.main:app --reload --port 8000"
+dev-bot = "python -m app.bot_main"
+worker = "celery -A app.core.celery_app:celery_app worker -l info"
+beat = "celery -A app.core.celery_app:celery_app beat -l info"
+migrate = "alembic upgrade head"
+seed = "python -m scripts.seed_knowledge"
+fmt = "ruff check --fix app tests"
+lint = "ruff check app tests"
+types = "mypy app"
+test = "pytest"
+
+[tool.poe.tasks.check]
+help = "Run all quality gates: lint, format check, types, tests"
+sequence = [
+    { cmd = "ruff check app tests" },
+    { cmd = "black --check app tests" },
+    { cmd = "mypy app" },
+    { cmd = "pytest" },
+]

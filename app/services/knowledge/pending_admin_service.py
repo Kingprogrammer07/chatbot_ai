@@ -1,22 +1,26 @@
 """Admin-panel pending-question service. Answer via API → KB write + mark answered."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
 from app.core.database import db_session
-from app.core.logging import logger
 from app.repositories.knowledge_repository import KnowledgeRepository
 from app.repositories.pending_repository import PendingRepository
 from app.services.ai.interfaces.i_embedding_service import IEmbeddingService
+from app.services.ai.interfaces.i_translator import ITranslator
 from app.services.ai.language import Language
-from app.services.knowledge.learning_service import _kb_payload_from_pending
+from app.services.knowledge.learning_service import build_multilingual_kb_payload
 
 
 class PendingAdminService:
-    def __init__(self, embedding_service: IEmbeddingService) -> None:
+    def __init__(
+        self,
+        embedding_service: IEmbeddingService,
+        translator: ITranslator,
+    ) -> None:
         self.embedding_service = embedding_service
+        self.translator = translator
 
     async def list(
         self,
@@ -35,24 +39,11 @@ class PendingAdminService:
             return await PendingRepository(session).get(pending_id)
 
     async def cancel(self, pending_id: UUID) -> bool:
-        from sqlalchemy import update
-
-        from app.db.models.pending_question import PendingQuestion
-
         async with db_session() as session:
-            row = await PendingRepository(session).get(pending_id)
-            if row is None:
+            repo = PendingRepository(session)
+            if await repo.get(pending_id) is None:
                 return False
-            result = await session.execute(
-                update(PendingQuestion)
-                .where(PendingQuestion.id == pending_id)
-                .values(
-                    status="cancelled",
-                    answered_at=datetime.now(timezone.utc),
-                )
-            )
-            await session.flush()
-            return bool(result.rowcount)
+            return await repo.mark_cancelled(pending_id)
 
     async def answer(
         self,
@@ -68,18 +59,15 @@ class PendingAdminService:
             if pending is None or pending.get("status") != "waiting":
                 return None
 
-        try:
-            embedding = await self.embedding_service.embed(pending["original_message"])
-        except Exception as e:
-            logger.error(f"Pending answer embed failed: {e}")
-            return None
-
-        kb_data = _kb_payload_from_pending(
+        kb_data = await build_multilingual_kb_payload(
             pending=pending,
             answer=answer.strip(),
-            embedding=embedding,
             admin_username=answered_by,
+            translator=self.translator,
+            embedding_service=self.embedding_service,
         )
+        if kb_data is None:
+            return None
 
         async with db_session() as session:
             knowledge = await KnowledgeRepository(session).create(kb_data)

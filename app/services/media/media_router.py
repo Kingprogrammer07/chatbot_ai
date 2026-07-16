@@ -34,6 +34,10 @@ class MediaRouter:
     def register(self, processor: IMediaProcessor) -> None:
         for mime in getattr(processor, "SUPPORTED_MIMES", ()):
             self._by_mime[mime] = processor
+            # Also index a type/* wildcard (first processor wins) so an unknown
+            # subtype like image/heic still routes to a plausible processor.
+            if "/" in mime:
+                self._by_mime.setdefault(mime.split("/", 1)[0] + "/*", processor)
 
     async def process(self, file_path: str) -> MediaProcessResult:
         if not Path(file_path).exists():

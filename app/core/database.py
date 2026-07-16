@@ -15,6 +15,11 @@ engine = create_async_engine(
     pool_size=_settings.DATABASE_POOL_SIZE,
     max_overflow=_settings.DATABASE_MAX_OVERFLOW,
     pool_pre_ping=True,
+    pool_timeout=10,
+    pool_recycle=1800,
+    # asyncpg: bound connect + per-statement time so a Postgres outage or a hung
+    # query can't pin a request/connection indefinitely.
+    connect_args={"timeout": 10, "command_timeout": 30},
     echo=_settings.DEBUG,
     future=True,
 )

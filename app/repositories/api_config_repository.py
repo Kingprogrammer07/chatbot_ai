@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decrypt_value, encrypt_value
 from app.db.models.external_api import ExternalAPIConfig
+from app.repositories.interfaces.i_api_config_repository import IApiConfigRepository
 
 
 def _to_dict(row: ExternalAPIConfig, *, include_secret: bool = False) -> dict[str, Any]:
@@ -30,7 +31,7 @@ def _to_dict(row: ExternalAPIConfig, *, include_secret: bool = False) -> dict[st
     return out
 
 
-class APIConfigRepository:
+class APIConfigRepository(IApiConfigRepository):
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 

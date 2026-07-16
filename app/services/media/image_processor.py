@@ -42,8 +42,8 @@ class ImageProcessor(IMediaProcessor):
         )
 
     def _ocr(self, file_path: str) -> str:
-        from PIL import Image, ImageEnhance, ImageFilter
         import pytesseract
+        from PIL import Image, ImageEnhance, ImageFilter
 
         with Image.open(file_path) as img:
             img = img.convert("L")  # grayscale

@@ -1,7 +1,7 @@
 """Template import service. Reads parsed rows, embeds, inserts KB rows, records import."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -36,7 +36,7 @@ def _row_to_dict(r: TemplateImport) -> dict[str, Any]:
 
 
 class TemplateService:
-    def __init__(self, embedding_service: "IEmbeddingService") -> None:
+    def __init__(self, embedding_service: IEmbeddingService) -> None:
         self.embedding_service = embedding_service
 
     async def import_rows(
@@ -101,7 +101,7 @@ class TemplateService:
             existing.rows_skipped = skipped
             existing.status = "completed" if last_error is None else "completed_with_errors"
             existing.error_message = last_error
-            existing.finished_at = datetime.now(timezone.utc)
+            existing.finished_at = datetime.now(UTC)
             await session.flush()
             await session.refresh(existing)
             return _row_to_dict(existing)

@@ -1,7 +1,7 @@
 """Aggregate stats for /api/v1/analytics/* endpoints."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import desc, func, select
@@ -45,7 +45,7 @@ class AnalyticsService:
             ).scalar_one()
 
             # 24h activity
-            since = datetime.now(timezone.utc) - timedelta(hours=24)
+            since = datetime.now(UTC) - timedelta(hours=24)
             messages_24h = (
                 await session.execute(
                     select(func.count(Conversation.id)).where(

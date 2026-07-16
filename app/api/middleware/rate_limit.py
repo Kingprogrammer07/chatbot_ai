@@ -1,7 +1,7 @@
 """Per-IP rate limiter for the FastAPI panel. Redis-backed sliding-second window."""
 from __future__ import annotations
 
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
 
 from fastapi import Request
 from fastapi.responses import JSONResponse

@@ -4,9 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Mandarin Cargo AI — Admin</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <!-- Vendored locally so the panel works on air-gapped / restricted networks. -->
+  <script src="/admin/static/vendor/tailwind.js"></script>
+  <script defer src="/admin/static/vendor/alpine.min.js"></script>
+  <script src="/admin/static/vendor/chart.umd.min.js"></script>
   <style>
     [x-cloak] { display: none !important; }
     body { font-family: ui-sans-serif, system-ui, sans-serif; }
@@ -33,9 +34,11 @@
         <h1 class="text-xl font-bold mt-2">Mandarin Cargo AI</h1>
         <p class="text-sm text-slate-500">Admin Panel</p>
       </div>
-      <input x-model="loginForm.username" placeholder="Username" required
+      <label class="sr-only" for="l-user">Username</label>
+      <input id="l-user" x-model="loginForm.username" placeholder="Username" required autofocus
         class="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400" />
-      <input x-model="loginForm.password" type="password" placeholder="Password" required
+      <label class="sr-only" for="l-pass">Password</label>
+      <input id="l-pass" x-model="loginForm.password" type="password" placeholder="Password" required
         class="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400" />
       <button type="submit"
         class="w-full bg-amber-500 hover:bg-amber-600 text-white py-2 rounded-lg font-semibold disabled:opacity-50"
@@ -85,7 +88,7 @@
       </header>
 
       <!-- Toast -->
-      <div x-show="toast.text" x-cloak x-transition
+      <div x-show="toast.text" x-cloak x-transition role="status"
         class="fixed top-5 right-5 z-50 px-4 py-2 rounded-lg shadow-lg text-white"
         :class="toast.kind === 'error' ? 'bg-red-600' : 'bg-emerald-600'"
         x-text="toast.text"></div>
@@ -101,7 +104,7 @@
           </template>
         </div>
         <div class="bg-white rounded-xl shadow p-5">
-          <h3 class="font-semibold mb-3">Conversations (last 7 days)</h3>
+          <h3 class="font-semibold mb-3">Activity snapshot</h3>
           <canvas id="convChart" height="80"></canvas>
         </div>
         <div class="bg-white rounded-xl shadow p-5">
@@ -124,10 +127,29 @@
 
       <!-- KNOWLEDGE -->
       <div x-show="page === 'knowledge'" class="space-y-4">
+        <!-- Test match (vector similarity preview) -->
+        <div class="bg-white rounded-xl shadow p-4 space-y-2">
+          <div class="flex gap-2 items-center">
+            <input x-model="match.query" @keyup.enter="testMatch()"
+              placeholder="Test match — type a customer question to see what the bot would match…"
+              class="flex-1 px-3 py-2 border rounded-lg" />
+            <button @click="testMatch()" class="px-3 py-2 bg-slate-800 text-white rounded-lg">Test</button>
+          </div>
+          <div x-show="match.loading" class="text-sm text-slate-400">Searching…</div>
+          <template x-for="h in match.hits" :key="h.id">
+            <div class="text-sm border-t pt-2 flex justify-between gap-3">
+              <span x-text="h.question_original"></span>
+              <span class="font-mono" :class="h.similarity >= 0.82 ? 'text-emerald-600' : 'text-slate-400'"
+                x-text="(h.similarity).toFixed(3)"></span>
+            </div>
+          </template>
+          <div x-show="!match.loading && match.hits.length === 0 && match.query" class="text-sm text-slate-400">— No candidates —</div>
+        </div>
+
         <div class="flex gap-2 items-center">
-          <input x-model="kb.search" @keyup.enter="loadKB()"
+          <input x-model="kb.search" @keyup.enter="kb.page=1; loadKB()"
             placeholder="Search…" class="px-3 py-2 border rounded-lg w-72" />
-          <select x-model="kb.activeFilter" @change="loadKB()"
+          <select x-model="kb.activeFilter" @change="kb.page=1; loadKB()"
             class="px-3 py-2 border rounded-lg">
             <option value="true">Active</option>
             <option value="false">Inactive</option>
@@ -163,26 +185,27 @@
                   </td>
                 </tr>
               </template>
-              <tr x-show="kb.items.length === 0"><td colspan="5" class="px-4 py-6 text-center text-slate-400">— No data —</td></tr>
+              <tr x-show="!kb.loading && kb.items.length === 0"><td colspan="5" class="px-4 py-6 text-center text-slate-400">— No data —</td></tr>
             </tbody>
           </table>
         </div>
         <div class="flex justify-between text-sm">
           <span x-text="`Total: ${kb.total}`"></span>
           <div class="space-x-1">
-            <button @click="kb.page = Math.max(1, kb.page - 1); loadKB()" class="px-3 py-1 border rounded">‹</button>
-            <span x-text="`${kb.page} / ${Math.max(1, Math.ceil(kb.total / kb.size))}`"></span>
-            <button @click="kb.page = kb.page + 1; loadKB()" class="px-3 py-1 border rounded">›</button>
+            <button @click="go(kb, -1, loadKB)" class="px-3 py-1 border rounded">‹</button>
+            <span x-text="`${kb.page} / ${pageCount(kb)}`"></span>
+            <button @click="go(kb, 1, loadKB)" class="px-3 py-1 border rounded">›</button>
           </div>
         </div>
       </div>
 
       <!-- KB Editor Modal -->
-      <div x-show="kbEditor.open" x-cloak class="fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4">
+      <div x-show="kbEditor.open" x-cloak @keydown.escape.window="kbEditor.open=false"
+        class="fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4" @click.self="kbEditor.open=false">
         <div class="bg-white rounded-xl shadow-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
           <div class="flex justify-between items-center">
             <h3 class="text-lg font-bold" x-text="kbEditor.id ? 'Edit Knowledge' : 'New Knowledge'"></h3>
-            <button @click="kbEditor.open = false" class="text-2xl leading-none">×</button>
+            <button @click="kbEditor.open = false" aria-label="Close" class="text-2xl leading-none">×</button>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <template x-for="lang in ['uz','uz_cyr','ru','en']" :key="lang">
@@ -207,7 +230,7 @@
       <!-- PENDING -->
       <div x-show="page === 'pending'" class="space-y-4">
         <div class="flex gap-2">
-          <select x-model="pending.statusFilter" @change="loadPending()"
+          <select x-model="pending.statusFilter" @change="pending.page=1; loadPending()"
             class="px-3 py-2 border rounded-lg">
             <option value="waiting">Waiting</option>
             <option value="answered">Answered</option>
@@ -243,14 +266,23 @@
                   </td>
                 </tr>
               </template>
-              <tr x-show="pending.items.length === 0"><td colspan="6" class="px-4 py-6 text-center text-slate-400">— No pending —</td></tr>
+              <tr x-show="!pending.loading && pending.items.length === 0"><td colspan="6" class="px-4 py-6 text-center text-slate-400">— No pending —</td></tr>
             </tbody>
           </table>
+        </div>
+        <div class="flex justify-between text-sm">
+          <span x-text="`Total: ${pending.total}`"></span>
+          <div class="space-x-1">
+            <button @click="go(pending, -1, loadPending)" class="px-3 py-1 border rounded">‹</button>
+            <span x-text="`${pending.page} / ${pageCount(pending)}`"></span>
+            <button @click="go(pending, 1, loadPending)" class="px-3 py-1 border rounded">›</button>
+          </div>
         </div>
       </div>
 
       <!-- Answer modal -->
-      <div x-show="answerModal.open" x-cloak class="fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4">
+      <div x-show="answerModal.open" x-cloak @keydown.escape.window="answerModal.open=false"
+        class="fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4" @click.self="answerModal.open=false">
         <div class="bg-white rounded-xl shadow-xl max-w-xl w-full p-6 space-y-4">
           <h3 class="text-lg font-bold">Answer pending</h3>
           <div class="text-sm text-slate-600 bg-slate-50 p-3 rounded">
@@ -297,9 +329,17 @@
                   </td>
                 </tr>
               </template>
-              <tr x-show="users.items.length === 0"><td colspan="6" class="px-4 py-6 text-center text-slate-400">— No users —</td></tr>
+              <tr x-show="!users.loading && users.items.length === 0"><td colspan="6" class="px-4 py-6 text-center text-slate-400">— No users —</td></tr>
             </tbody>
           </table>
+        </div>
+        <div class="flex justify-between text-sm">
+          <span x-text="`Total: ${users.total}`"></span>
+          <div class="space-x-1">
+            <button @click="go(users, -1, loadUsers)" class="px-3 py-1 border rounded">‹</button>
+            <span x-text="`${users.page} / ${pageCount(users)}`"></span>
+            <button @click="go(users, 1, loadUsers)" class="px-3 py-1 border rounded">›</button>
+          </div>
         </div>
       </div>
 
@@ -307,15 +347,16 @@
       <div x-show="page === 'groups'" class="space-y-4">
         <div class="flex gap-2 items-center">
           <button @click="loadGroups()" class="px-3 py-2 bg-slate-200 rounded-lg">Refresh</button>
-          <button @click="openGroupModal()" class="px-3 py-2 bg-amber-500 text-white rounded-lg ml-auto">+ Add Group</button>
+          <button @click="openGroupModal(null)" class="px-3 py-2 bg-amber-500 text-white rounded-lg ml-auto">+ Add Group</button>
         </div>
         <div class="bg-white rounded-xl shadow overflow-hidden">
           <table class="w-full text-sm">
             <thead class="bg-slate-100 text-left text-slate-600">
               <tr>
                 <th class="px-4 py-2">Title</th>
+                <th class="px-4 py-2">Username</th>
                 <th class="px-4 py-2">Group ID</th>
-                <th class="px-4 py-2">Type</th>
+                <th class="px-4 py-2">Admin?</th>
                 <th class="px-4 py-2">Active</th>
                 <th class="px-4 py-2"></th>
               </tr>
@@ -323,29 +364,50 @@
             <tbody>
               <template x-for="g in groups.items" :key="g.id">
                 <tr class="border-t">
-                  <td class="px-4 py-2" x-text="g.title"></td>
+                  <td class="px-4 py-2" x-text="g.group_title || '—'"></td>
+                  <td class="px-4 py-2 text-xs text-slate-500" x-text="g.group_username ? '@' + g.group_username : '—'"></td>
                   <td class="px-4 py-2 font-mono text-xs" x-text="g.group_id"></td>
-                  <td class="px-4 py-2 text-xs" x-text="g.group_type || '—'"></td>
+                  <td class="px-4 py-2"><span class="badge" :class="g.is_admin_group ? 'b-answered' : 'b-cancelled'"
+                    x-text="g.is_admin_group ? 'admin' : '—'"></span></td>
                   <td class="px-4 py-2"><span class="badge" :class="g.is_active ? 'b-answered' : 'b-cancelled'"
                     x-text="g.is_active ? 'yes' : 'no'"></span></td>
-                  <td class="px-4 py-2 text-right">
-                    <button @click="deleteGroup(g.id)" class="text-red-600 hover:underline">Delete</button>
+                  <td class="px-4 py-2 text-right whitespace-nowrap">
+                    <button @click="openGroupModal(g)" class="text-amber-600 hover:underline">Edit</button>
+                    <button x-show="g.is_active" @click="setGroupActive(g, false)" class="text-red-600 hover:underline ml-3">Deactivate</button>
+                    <button x-show="!g.is_active" @click="setGroupActive(g, true)" class="text-emerald-600 hover:underline ml-3">Reactivate</button>
                   </td>
                 </tr>
               </template>
-              <tr x-show="groups.items.length === 0"><td colspan="5" class="px-4 py-6 text-center text-slate-400">— No groups —</td></tr>
+              <tr x-show="!groups.loading && groups.items.length === 0"><td colspan="6" class="px-4 py-6 text-center text-slate-400">— No groups —</td></tr>
             </tbody>
           </table>
+        </div>
+        <div class="flex justify-between text-sm">
+          <span x-text="`Total: ${groups.total}`"></span>
+          <div class="space-x-1">
+            <button @click="go(groups, -1, loadGroups)" class="px-3 py-1 border rounded">‹</button>
+            <span x-text="`${groups.page} / ${pageCount(groups)}`"></span>
+            <button @click="go(groups, 1, loadGroups)" class="px-3 py-1 border rounded">›</button>
+          </div>
         </div>
       </div>
 
       <!-- Group modal -->
-      <div x-show="groupModal.open" x-cloak class="fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4">
+      <div x-show="groupModal.open" x-cloak @keydown.escape.window="groupModal.open=false"
+        class="fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4" @click.self="groupModal.open=false">
         <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-6 space-y-3">
-          <h3 class="text-lg font-bold">New Group</h3>
-          <input x-model="groupModal.form.title" placeholder="Title" class="w-full px-3 py-2 border rounded-lg" />
-          <input x-model.number="groupModal.form.group_id" placeholder="Group ID (e.g. -100…)" class="w-full px-3 py-2 border rounded-lg" />
-          <input x-model="groupModal.form.group_type" placeholder="Type (admin / customer / supplier)" class="w-full px-3 py-2 border rounded-lg" />
+          <h3 class="text-lg font-bold" x-text="groupModal.id ? 'Edit Group' : 'New Group'"></h3>
+          <input x-model="groupModal.form.group_title" placeholder="Title" class="w-full px-3 py-2 border rounded-lg" />
+          <input x-model="groupModal.form.group_username" placeholder="Username (without @, optional)" class="w-full px-3 py-2 border rounded-lg" />
+          <input x-model.number="groupModal.form.group_id" :disabled="groupModal.id" placeholder="Group ID (e.g. -100…)" class="w-full px-3 py-2 border rounded-lg disabled:bg-slate-100" />
+          <label class="flex items-center gap-2 text-sm">
+            <input type="checkbox" x-model="groupModal.form.is_admin_group" />
+            <span>Admin group (unknown questions are forwarded here)</span>
+          </label>
+          <label class="flex items-center gap-2 text-sm">
+            <input type="checkbox" x-model="groupModal.form.learn_from_group" />
+            <span>Learn from this group</span>
+          </label>
           <div class="flex justify-end gap-2">
             <button @click="groupModal.open = false" class="px-4 py-2 border rounded-lg">Cancel</button>
             <button @click="saveGroup()" class="px-4 py-2 bg-amber-500 text-white rounded-lg">Save</button>
@@ -357,15 +419,15 @@
       <div x-show="page === 'apis'" class="space-y-4">
         <div class="flex gap-2">
           <button @click="loadAPIs()" class="px-3 py-2 bg-slate-200 rounded-lg">Refresh</button>
-          <button @click="openAPIModal()" class="px-3 py-2 bg-amber-500 text-white rounded-lg ml-auto">+ New API</button>
+          <button @click="openAPIModal(null)" class="px-3 py-2 bg-amber-500 text-white rounded-lg ml-auto">+ New API</button>
         </div>
         <div class="bg-white rounded-xl shadow overflow-hidden">
           <table class="w-full text-sm">
             <thead class="bg-slate-100 text-left text-slate-600">
               <tr>
                 <th class="px-4 py-2">Name</th>
-                <th class="px-4 py-2">Method</th>
-                <th class="px-4 py-2">URL</th>
+                <th class="px-4 py-2">Auth</th>
+                <th class="px-4 py-2">Base URL</th>
                 <th class="px-4 py-2">Triggers</th>
                 <th class="px-4 py-2">Active</th>
                 <th class="px-4 py-2"></th>
@@ -375,44 +437,98 @@
               <template x-for="a in apis.items" :key="a.id">
                 <tr class="border-t">
                   <td class="px-4 py-2" x-text="a.name"></td>
-                  <td class="px-4 py-2 text-xs font-mono" x-text="a.method"></td>
-                  <td class="px-4 py-2 text-xs font-mono truncate max-w-xs" x-text="a.url"></td>
+                  <td class="px-4 py-2 text-xs font-mono" x-text="a.auth_type || 'none'"></td>
+                  <td class="px-4 py-2 text-xs font-mono truncate max-w-xs" x-text="a.base_url"></td>
                   <td class="px-4 py-2 text-xs" x-text="(a.trigger_keywords || []).join(', ')"></td>
                   <td class="px-4 py-2"><span class="badge" :class="a.is_active ? 'b-answered' : 'b-cancelled'"
                     x-text="a.is_active ? 'yes' : 'no'"></span></td>
-                  <td class="px-4 py-2 text-right">
-                    <button @click="deleteAPI(a.id)" class="text-red-600 hover:underline">Delete</button>
+                  <td class="px-4 py-2 text-right whitespace-nowrap">
+                    <button @click="openAPIModal(a)" class="text-amber-600 hover:underline">Edit</button>
+                    <button x-show="a.is_active" @click="setAPIActive(a, false)" class="text-red-600 hover:underline ml-3">Deactivate</button>
+                    <button x-show="!a.is_active" @click="setAPIActive(a, true)" class="text-emerald-600 hover:underline ml-3">Reactivate</button>
                   </td>
                 </tr>
               </template>
-              <tr x-show="apis.items.length === 0"><td colspan="6" class="px-4 py-6 text-center text-slate-400">— No APIs —</td></tr>
+              <tr x-show="!apis.loading && apis.items.length === 0"><td colspan="6" class="px-4 py-6 text-center text-slate-400">— No APIs —</td></tr>
             </tbody>
           </table>
+        </div>
+        <div class="flex justify-between text-sm">
+          <span x-text="`Total: ${apis.total}`"></span>
+          <div class="space-x-1">
+            <button @click="go(apis, -1, loadAPIs)" class="px-3 py-1 border rounded">‹</button>
+            <span x-text="`${apis.page} / ${pageCount(apis)}`"></span>
+            <button @click="go(apis, 1, loadAPIs)" class="px-3 py-1 border rounded">›</button>
+          </div>
         </div>
       </div>
 
       <!-- API modal -->
-      <div x-show="apiModal.open" x-cloak class="fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4">
+      <div x-show="apiModal.open" x-cloak @keydown.escape.window="apiModal.open=false"
+        class="fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4" @click.self="apiModal.open=false">
         <div class="bg-white rounded-xl shadow-xl max-w-2xl w-full p-6 space-y-3 max-h-[90vh] overflow-y-auto">
-          <h3 class="text-lg font-bold">New External API</h3>
+          <h3 class="text-lg font-bold" x-text="apiModal.id ? 'Edit External API' : 'New External API'"></h3>
           <input x-model="apiModal.form.name" placeholder="Name (e.g. tracking_lookup)" class="w-full px-3 py-2 border rounded-lg" />
+          <input x-model="apiModal.form.description" placeholder="Description (optional)" class="w-full px-3 py-2 border rounded-lg" />
+          <input x-model="apiModal.form.base_url" placeholder="Base URL (e.g. https://api.carrier.com)" class="w-full px-3 py-2 border rounded-lg" />
+          <input x-model="apiModal.form.endpoint_template" placeholder="Endpoint template (e.g. /track/{code})" class="w-full px-3 py-2 border rounded-lg" />
           <div class="grid grid-cols-3 gap-2">
-            <select x-model="apiModal.form.method" class="px-3 py-2 border rounded-lg">
-              <option>GET</option><option>POST</option><option>PUT</option>
+            <select x-model="apiModal.form.auth_type" class="px-3 py-2 border rounded-lg">
+              <option value="none">none</option>
+              <option value="bearer">bearer</option>
+              <option value="api_key">api_key</option>
+              <option value="basic">basic</option>
             </select>
-            <input x-model="apiModal.form.url" placeholder="URL (use {tracking_id} placeholders)" class="col-span-2 px-3 py-2 border rounded-lg" />
+            <input x-model="apiModal.form.auth_value"
+              :placeholder="apiModal.id ? 'Auth value (leave blank to keep current)' : 'Auth value (token / key — encrypted at rest)'"
+              class="col-span-2 px-3 py-2 border rounded-lg" />
           </div>
           <input x-model="apiModal.triggerStr" placeholder="Trigger keywords (comma-separated)" class="w-full px-3 py-2 border rounded-lg" />
-          <textarea x-model="apiModal.headersStr" placeholder='Headers JSON (optional, e.g. {"Authorization":"Bearer X"})'
-            class="w-full px-3 py-2 border rounded-lg font-mono text-xs" rows="2"></textarea>
-          <textarea x-model="apiModal.bodyStr" placeholder='Body template JSON (optional)'
-            class="w-full px-3 py-2 border rounded-lg font-mono text-xs" rows="2"></textarea>
           <textarea x-model="apiModal.mappingStr" placeholder='Response mapping JSON, e.g. {"status":"$.data.status"}'
             class="w-full px-3 py-2 border rounded-lg font-mono text-xs" rows="2"></textarea>
+          <input x-model.number="apiModal.form.timeout_seconds" type="number" min="1" max="120" placeholder="Timeout seconds (default 10)"
+            class="w-full px-3 py-2 border rounded-lg" />
           <div class="flex justify-end gap-2">
             <button @click="apiModal.open = false" class="px-4 py-2 border rounded-lg">Cancel</button>
             <button @click="saveAPI()" class="px-4 py-2 bg-amber-500 text-white rounded-lg">Save</button>
           </div>
+        </div>
+      </div>
+
+      <!-- IMPORT / EXPORT -->
+      <div x-show="page === 'templates'" class="space-y-4">
+        <div class="bg-white rounded-xl shadow p-5 space-y-3">
+          <h3 class="font-semibold">Bulk import knowledge</h3>
+          <p class="text-sm text-slate-500">Upload a CSV or JSON file of Q/A rows. Each import is recorded below.</p>
+          <div class="flex gap-2 items-center">
+            <input type="file" accept=".csv,.json" @change="uploadTemplate($event)" class="text-sm" />
+            <button @click="exportKB()" class="px-3 py-2 bg-slate-800 text-white rounded-lg ml-auto">Export KB (JSON)</button>
+          </div>
+        </div>
+        <div class="bg-white rounded-xl shadow overflow-hidden">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-100 text-left text-slate-600">
+              <tr>
+                <th class="px-4 py-2">File</th>
+                <th class="px-4 py-2">Format</th>
+                <th class="px-4 py-2">Imported / Total</th>
+                <th class="px-4 py-2">Status</th>
+                <th class="px-4 py-2">When</th>
+              </tr>
+            </thead>
+            <tbody>
+              <template x-for="imp in imports.items" :key="imp.id">
+                <tr class="border-t">
+                  <td class="px-4 py-2" x-text="imp.filename"></td>
+                  <td class="px-4 py-2 text-xs" x-text="imp.format"></td>
+                  <td class="px-4 py-2 font-mono" x-text="`${imp.rows_imported ?? 0} / ${imp.rows_total ?? 0}`"></td>
+                  <td class="px-4 py-2 text-xs" x-text="imp.status"></td>
+                  <td class="px-4 py-2 text-xs text-slate-500" x-text="fmtDate(imp.created_at || imp.started_at)"></td>
+                </tr>
+              </template>
+              <tr x-show="!imports.loading && imports.items.length === 0"><td colspan="5" class="px-4 py-6 text-center text-slate-400">— No imports yet —</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
 

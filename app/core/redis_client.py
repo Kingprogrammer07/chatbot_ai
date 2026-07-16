@@ -13,6 +13,13 @@ _pool = ConnectionPool.from_url(
     _settings.REDIS_URL,
     decode_responses=True,
     max_connections=50,
+    # Bound every call so a Redis outage adds ~2s (then callers degrade open)
+    # instead of stalling the message hot path on the OS TCP timeout.
+    socket_connect_timeout=2.0,
+    socket_timeout=2.0,
+    socket_keepalive=True,
+    health_check_interval=30,
+    retry_on_timeout=True,
 )
 
 

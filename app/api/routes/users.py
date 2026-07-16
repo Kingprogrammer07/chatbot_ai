@@ -48,17 +48,7 @@ async def update_user(
     if payload.preferred_language is not None:
         await repo.update_language(telegram_id, payload.preferred_language)
     if payload.is_blocked is not None:
-        # Block/unblock — direct update via raw SQL helper
-        from sqlalchemy import update
-
-        from app.db.models.user import TelegramUser
-
-        await session.execute(
-            update(TelegramUser)
-            .where(TelegramUser.telegram_id == telegram_id)
-            .values(is_blocked=payload.is_blocked)
-        )
-        await session.flush()
+        await repo.set_blocked(telegram_id, payload.is_blocked)
     row = await repo.get_by_telegram_id(telegram_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Not found")

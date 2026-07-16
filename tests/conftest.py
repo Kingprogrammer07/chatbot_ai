@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 # Required env so app.core.config loads cleanly during tests.
-os.environ.setdefault("SECRET_KEY", "test-secret-key-test-secret-key")
+os.environ.setdefault("SECRET_KEY", "test-secret-key-0123456789abcdef")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://x:y@localhost:5432/x")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
 os.environ.setdefault("TELEGRAM_API_ID", "1")

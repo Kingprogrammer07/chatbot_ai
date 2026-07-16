@@ -221,7 +221,7 @@ def _format_section(text: str, **subs: object) -> str:
 
 
 class AdminGuideService:
-    def __init__(self, client: "Client", admin_group_id: int, max_per_min: int) -> None:
+    def __init__(self, client: Client, admin_group_id: int, max_per_min: int) -> None:
         self.client = client
         self.admin_group_id = admin_group_id
         self.max_per_min = max_per_min

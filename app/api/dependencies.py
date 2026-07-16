@@ -12,6 +12,8 @@ from app.core.database import get_db
 from app.core.security import decode_access_token
 from app.services.ai.embedding_service import build_embedding_service
 from app.services.ai.interfaces.i_embedding_service import IEmbeddingService
+from app.services.ai.interfaces.i_translator import ITranslator
+from app.services.ai.translator import build_translator
 from app.services.analytics_service import AnalyticsService
 from app.services.knowledge.knowledge_admin_service import KnowledgeAdminService
 from app.services.knowledge.pending_admin_service import PendingAdminService
@@ -58,6 +60,11 @@ def _embedding_service() -> IEmbeddingService:
     return build_embedding_service()
 
 
+@lru_cache
+def _translator() -> ITranslator:
+    return build_translator()
+
+
 def embedding_service_dep() -> IEmbeddingService:
     return _embedding_service()
 
@@ -67,7 +74,7 @@ def knowledge_admin_dep() -> KnowledgeAdminService:
 
 
 def pending_admin_dep() -> PendingAdminService:
-    return PendingAdminService(_embedding_service())
+    return PendingAdminService(_embedding_service(), _translator())
 
 
 def template_dep() -> TemplateService:

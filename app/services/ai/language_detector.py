@@ -9,8 +9,12 @@ from app.services.ai.language import Language
 # Letters that exist in Uzbek-Cyrillic but not in standard Russian (or are very rare).
 UZBEK_CYRILLIC_MARKERS = set("ЎўҚқҒғҲҳ")
 
-# Latin Uzbek markers (digraphs / apostrophes typical of o'/g').
-UZBEK_LATIN_MARKERS = ["sh", "ch", "o'", "g'", "o`", "g`", "o‘", "g‘"]
+# Strong Uzbek-Latin markers: apostrophe forms (o'/g') are rare in English, so
+# they reliably signal Uzbek. The bare digraphs "sh"/"ch" are weak — they also
+# occur in common English words ("much", "wish") — so they are only consulted
+# after dictionary-word matching fails to decide.
+UZBEK_LATIN_STRONG_MARKERS = ["o'", "g'", "o`", "g`", "o‘", "g‘"]
+UZBEK_LATIN_DIGRAPHS = ["sh", "ch"]
 
 UZBEK_LATIN_WORDS = {
     "salom", "rahmat", "qanday", "narx", "yetkazib", "qanaqa",
@@ -19,6 +23,12 @@ UZBEK_LATIN_WORDS = {
 RUSSIAN_WORDS = {
     "привет", "здравствуйте", "спасибо", "пожалуйста", "сколько",
     "цена", "доставка", "вопрос", "ответ", "да", "нет",
+}
+# Uzbek-Cyrillic words WITHOUT the special marker letters (ЎўҚқ…), which the
+# marker fast-path already catches. Used to tell uz_cyr from Russian.
+UZBEK_CYRILLIC_WORDS = {
+    "салом", "рахмат", "раҳмат", "нарх", "керак", "савол", "жавоб",
+    "ёрдам", "юк", "неча", "қанча", "қанақа", "борми", "йўқ", "ҳа",
 }
 ENGLISH_WORDS = {
     "hello", "hi", "thanks", "thank", "price", "delivery",
@@ -47,28 +57,30 @@ class LanguageDetector(ILanguageDetector):
         if any(ch in UZBEK_CYRILLIC_MARKERS for ch in t):
             return Language.UZBEK_CYRILLIC
 
-        # Fast path: Uzbek-Latin markers/digraphs
-        if any(marker in lower for marker in UZBEK_LATIN_MARKERS):
+        # Fast path: strong Uzbek-Latin markers (apostrophe forms rare in English)
+        if any(marker in lower for marker in UZBEK_LATIN_STRONG_MARKERS):
             return Language.UZBEK_LATIN
 
         if cyr_count > lat_count and cyr_count > 0:
-            # Cyrillic dominant — Russian (Uzbek-cyr already caught above)
-            if words & UZBEK_LATIN_WORDS:
+            # Cyrillic dominant. Uzbek-Cyrillic with a marker letter is already
+            # caught above; here we disambiguate by an Uzbek-Cyrillic word set
+            # before defaulting to Russian.
+            if words & UZBEK_CYRILLIC_WORDS:
                 return Language.UZBEK_CYRILLIC
             return Language.RUSSIAN
 
         if lat_count > 0:
-            # Latin script — disambiguate Uzbek vs English
+            # Latin script — disambiguate by dictionary words FIRST, because the
+            # bare sh/ch digraphs also occur in common English words.
             if words & UZBEK_LATIN_WORDS:
                 return Language.UZBEK_LATIN
             if words & ENGLISH_WORDS:
                 return Language.ENGLISH
+            # Weak digraph heuristic only when dictionary words didn't decide.
+            if any(d in lower for d in UZBEK_LATIN_DIGRAPHS):
+                return Language.UZBEK_LATIN
             # Default Latin → Uzbek (primary user base)
             return Language.UZBEK_LATIN
 
-        if cyr_count > 0:
-            if words & RUSSIAN_WORDS:
-                return Language.RUSSIAN
-            return Language.RUSSIAN
-
+        # No Latin and no dominant Cyrillic script detected.
         return Language.UNKNOWN

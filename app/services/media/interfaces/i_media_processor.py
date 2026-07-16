@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
 @dataclass
@@ -14,6 +14,7 @@ class MediaProcessResult:
     pages: int | None = None
 
 
+@runtime_checkable
 class IMediaProcessor(Protocol):
     """All processors implement async process(file_path) -> MediaProcessResult."""
 

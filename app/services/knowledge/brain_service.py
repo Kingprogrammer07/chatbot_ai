@@ -1,17 +1,16 @@
 """Orchestrator. Composes services in order. ZERO domain logic in this file."""
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-import json
-
 from app.core.config import get_settings
 from app.core.database import db_session
 from app.core.logging import logger
-from app.core.redis_client import Channels, publish
+from app.core.redis_client import Channels, get_redis, pending_msg_key, publish
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.knowledge_repository import KnowledgeRepository
 from app.repositories.pending_repository import PendingRepository
@@ -48,9 +47,9 @@ class BrainService:
         embedding_service: IEmbeddingService,
         session_service: SessionService,
         message_builder: MessageBuilder,
-        admin_notifier: "AdminNotifier",
-        external_api_service: "ExternalAPIService | None" = None,
-        media_router: "MediaRouter | None" = None,
+        admin_notifier: AdminNotifier,
+        external_api_service: ExternalAPIService | None = None,
+        media_router: MediaRouter | None = None,
         context_resolver: IContextResolver | None = None,
     ) -> None:
         self.language_detector = language_detector
@@ -114,9 +113,8 @@ class BrainService:
 
         # 4. User row + intro flag
         async with db_session() as session:
-            user_repo = UserRepository(session)
-            user = await user_repo.get_or_create(user_id, username=username)
-            await user_repo.increment_message_count(user_id)
+            # get_or_create also bumps message_count + last_seen in one UPDATE.
+            user = await UserRepository(session).get_or_create(user_id, username=username)
             is_introduced = bool(user.get("is_introduced"))
 
         # 5. Conversational shortcuts (greeting, thanks, goodbye)
@@ -141,10 +139,22 @@ class BrainService:
 
         if intent is Intent.THANKS:
             text = self.message_builder.from_template(TemplateKey.THANKS_REPLY, language)
+            await self._log_conversation(
+                user_id=user_id,
+                language=language,
+                intent=intent,
+                response_time_ms=int((time.perf_counter() - start) * 1000),
+            )
             return BrainResponse(text=text, should_send=True, language=language, intent=intent)
 
         if intent is Intent.GOODBYE:
             text = self.message_builder.from_template(TemplateKey.GOODBYE, language)
+            await self._log_conversation(
+                user_id=user_id,
+                language=language,
+                intent=intent,
+                response_time_ms=int((time.perf_counter() - start) * 1000),
+            )
             return BrainResponse(text=text, should_send=True, language=language, intent=intent)
 
         # 6. Tracking / external API branch
@@ -197,6 +207,8 @@ class BrainService:
             logger.error(f"Embedding error for user_id={user_id}: {e}")
             return BrainResponse(text="", should_send=False, language=language, intent=intent)
 
+        top = None
+        answer_text = ""
         async with db_session() as session:
             kb_repo = KnowledgeRepository(session)
             hits = await kb_repo.find_similar(
@@ -204,27 +216,29 @@ class BrainService:
                 threshold=self._settings.SIMILARITY_THRESHOLD,
                 limit=3,
             )
+            if hits:
+                candidate = hits[0]
+                candidate_answer = self.message_builder.from_knowledge(candidate, language)
+                if candidate_answer:
+                    # Retrieval + use-count bump share one transaction.
+                    await kb_repo.increment_use_count(candidate["id"])
+                    top, answer_text = candidate, candidate_answer
 
-        if hits:
-            top = hits[0]
-            answer_text = self.message_builder.from_knowledge(top, language)
-            if answer_text:
-                async with db_session() as session:
-                    await KnowledgeRepository(session).increment_use_count(top["id"])
-                await self._log_conversation(
-                    user_id=user_id,
-                    language=language,
-                    intent=intent,
-                    knowledge_id=top["id"],
-                    response_time_ms=int((time.perf_counter() - start) * 1000),
-                )
-                return BrainResponse(
-                    text=answer_text,
-                    should_send=True,
-                    language=language,
-                    knowledge_id=top["id"],
-                    intent=intent,
-                )
+        if top and answer_text:
+            await self._log_conversation(
+                user_id=user_id,
+                language=language,
+                intent=intent,
+                knowledge_id=top["id"],
+                response_time_ms=int((time.perf_counter() - start) * 1000),
+            )
+            return BrainResponse(
+                text=answer_text,
+                should_send=True,
+                language=language,
+                knowledge_id=top["id"],
+                intent=intent,
+            )
 
         # 9. Unknown — escalate to admin group, stay silent to user.
         # When we rewrote the query, show admins both the rewritten + raw form so
@@ -253,6 +267,16 @@ class BrainService:
                         "admin_message_id": admin_message_id,
                     }
                 )
+            # Mirror the DB row in Redis so the admin-reply learning fast-path
+            # (pending:msg:{group_msg_id} → pending uuid) actually resolves.
+            try:
+                await get_redis().set(
+                    pending_msg_key(admin_message_id),
+                    str(pending_row["id"]),
+                    ex=self._settings.PENDING_QUESTION_TTL,
+                )
+            except Exception as e:
+                logger.warning(f"pending Redis pointer set failed: {e}")
             try:
                 await publish(
                     Channels.PENDING_NEW,

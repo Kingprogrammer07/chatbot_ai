@@ -15,14 +15,15 @@ from app.core.config import get_settings
 from app.core.exceptions import EmbeddingError
 from app.core.logging import logger
 from app.core.redis_client import embed_cache_key, get_redis
+from app.services.ai.context_resolver import _redact
 from app.services.ai.interfaces.i_embedding_service import IEmbeddingService
 
 if TYPE_CHECKING:
-    from openai import AsyncOpenAI
+    pass
 
 
 def _hash_text(text: str, model: str) -> str:
-    return hashlib.sha256(f"{model}::{text}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"{model}::{text}".encode()).hexdigest()
 
 
 class _CachedEmbeddingMixin:
@@ -46,6 +47,38 @@ class _CachedEmbeddingMixin:
         except Exception as e:
             logger.warning(f"Embedding cache write failed: {e}")
         return vector
+
+    async def _cached_embed_batch(self, texts: list[str], compute_missing) -> list[list[float]]:
+        """Batch embed with per-text Redis caching: only cache-misses hit the
+        provider, so re-seeding/importing overlapping content doesn't re-bill."""
+        redis = get_redis()
+        keys = [embed_cache_key(_hash_text(t, self.model_id)) for t in texts]
+        results: list[list[float] | None] = [None] * len(texts)
+        try:
+            cached = await redis.mget(keys)
+        except Exception as e:
+            logger.warning(f"Embedding batch cache read failed: {e}")
+            cached = [None] * len(texts)
+        missing_idx: list[int] = []
+        missing_texts: list[str] = []
+        for i, cv in enumerate(cached or [None] * len(texts)):
+            if cv:
+                try:
+                    results[i] = json.loads(cv)
+                    continue
+                except Exception:
+                    pass
+            missing_idx.append(i)
+            missing_texts.append(texts[i])
+        if missing_texts:
+            computed = await compute_missing(missing_texts)
+            for j, i in enumerate(missing_idx):
+                results[i] = computed[j]
+                try:
+                    await redis.set(keys[i], json.dumps(computed[j]), ex=self._ttl)
+                except Exception as e:
+                    logger.warning(f"Embedding batch cache write failed: {e}")
+        return [v for v in results if v is not None]
 
 
 def _pad_or_truncate(vec: list[float], target_dim: int) -> list[float]:
@@ -86,7 +119,7 @@ class _OpenAICompatibleService(IEmbeddingService, _CachedEmbeddingMixin):
             api_key = getattr(settings, self.api_key_attr) or ""
             if not api_key:
                 raise EmbeddingError(f"{self.api_key_attr} not configured")
-            kwargs: dict = {"api_key": api_key}
+            kwargs: dict = {"api_key": api_key, "timeout": 15.0, "max_retries": 2}
             if self.base_url_attr:
                 base = getattr(settings, self.base_url_attr) or ""
                 if base:
@@ -114,13 +147,16 @@ class _OpenAICompatibleService(IEmbeddingService, _CachedEmbeddingMixin):
         clean = [(t or "").strip() for t in texts]
         if not all(clean):
             raise EmbeddingError("Cannot batch-embed empty text")
+        return await self._cached_embed_batch(clean, self._compute_batch)
+
+    async def _compute_batch(self, texts: list[str]) -> list[list[float]]:
         client = self._ensure_client()
         try:
-            resp = await client.embeddings.create(model=self.model_id, input=clean)
+            resp = await client.embeddings.create(model=self.model_id, input=texts)
             return [_pad_or_truncate(list(d.embedding), self._dim) for d in resp.data]
         except Exception as e:
             logger.error(f"{self.label} batch embedding failed: {e}")
-            raise EmbeddingError(f"{self.label} batch embedding failed: {e}") from e
+            raise EmbeddingError(f"{self.label} batch embedding failed") from e
 
 
 class OpenAIEmbeddingService(_OpenAICompatibleService):
@@ -190,8 +226,8 @@ class GeminiEmbeddingService(IEmbeddingService, _CachedEmbeddingMixin):
                     )
                 data = resp.json()
         except httpx.HTTPError as e:
-            logger.error(f"gemini embedding HTTP error: {e}")
-            raise EmbeddingError(f"gemini embedding HTTP error: {e}") from e
+            logger.error(f"gemini embedding HTTP error: {_redact(str(e))}")
+            raise EmbeddingError("gemini embedding HTTP error") from e
 
         values = (data.get("embedding") or {}).get("values")
         if not values:
@@ -202,6 +238,10 @@ class GeminiEmbeddingService(IEmbeddingService, _CachedEmbeddingMixin):
         clean = [(t or "").strip() for t in texts]
         if not all(clean):
             raise EmbeddingError("Cannot batch-embed empty text")
+        return await self._cached_embed_batch(clean, self._compute_batch)
+
+    async def _compute_batch(self, texts: list[str]) -> list[list[float]]:
+        clean = texts
         url = f"{self.BASE}/{self.model_id}:batchEmbedContents"
         payload = {
             "requests": [
@@ -224,8 +264,8 @@ class GeminiEmbeddingService(IEmbeddingService, _CachedEmbeddingMixin):
                     )
                 data = resp.json()
         except httpx.HTTPError as e:
-            logger.error(f"gemini batch embedding HTTP error: {e}")
-            raise EmbeddingError(f"gemini batch embedding HTTP error: {e}") from e
+            logger.error(f"gemini batch embedding HTTP error: {_redact(str(e))}")
+            raise EmbeddingError("gemini batch embedding HTTP error") from e
 
         embeddings = data.get("embeddings") or []
         out: list[list[float]] = []

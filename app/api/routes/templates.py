@@ -9,8 +9,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
 from app.api.dependencies import auth_dep, template_dep
-from app.repositories.knowledge_repository import KnowledgeRepository
 from app.core.database import db_session
+from app.repositories.knowledge_repository import KnowledgeRepository
 from app.schemas.template import (
     TemplateImportPayload,
     TemplateImportResponse,

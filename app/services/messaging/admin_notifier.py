@@ -1,7 +1,7 @@
 """Sends 'unknown question' notifications to the admin group via Pyrogram."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from app.services.ai.language import Language
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 class AdminNotifier:
     def __init__(
         self,
-        client: "Client",
+        client: Client,
         admin_group_id: int,
         message_builder: MessageBuilder,
         send_guard: SendGuard,
@@ -43,7 +43,7 @@ class AdminNotifier:
             username=username or "—",
             user_id=user_id,
             language=user_language.value,
-            time=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            time=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
             question=question,
         )
         msg = await self.send_guard.send_message(

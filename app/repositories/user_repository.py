@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -50,24 +50,24 @@ class UserRepository(IUserRepository):
                 username=username,
                 first_name=first_name,
                 last_name=last_name,
-                last_seen=datetime.now(timezone.utc),
+                message_count=1,  # this message counts as the first
+                last_seen=datetime.now(UTC),
             )
             self.session.add(row)
             await self.session.flush()
-            await self.session.refresh(row)
+            await self.session.refresh(row)  # populate server defaults (id, timestamps)
         else:
-            await self.session.execute(
-                update(TelegramUser)
-                .where(TelegramUser.telegram_id == telegram_id)
-                .values(
-                    username=username if username is not None else row.username,
-                    first_name=first_name if first_name is not None else row.first_name,
-                    last_name=last_name if last_name is not None else row.last_name,
-                    last_seen=datetime.now(timezone.utc),
-                )
-            )
+            # ORM attribute mutation → one UPDATE, no trailing refresh, and the
+            # message-count bump folded in (was a second UPDATE + double last_seen).
+            if username is not None:
+                row.username = username
+            if first_name is not None:
+                row.first_name = first_name
+            if last_name is not None:
+                row.last_name = last_name
+            row.last_seen = datetime.now(UTC)
+            row.message_count = (row.message_count or 0) + 1
             await self.session.flush()
-            await self.session.refresh(row)
         return _to_dict(row)
 
     async def get_by_telegram_id(self, telegram_id: int) -> dict[str, Any] | None:
@@ -100,13 +100,21 @@ class UserRepository(IUserRepository):
         )
         await self.session.flush()
 
+    async def set_blocked(self, telegram_id: int, is_blocked: bool) -> None:
+        await self.session.execute(
+            update(TelegramUser)
+            .where(TelegramUser.telegram_id == telegram_id)
+            .values(is_blocked=is_blocked)
+        )
+        await self.session.flush()
+
     async def increment_message_count(self, telegram_id: int) -> None:
         await self.session.execute(
             update(TelegramUser)
             .where(TelegramUser.telegram_id == telegram_id)
             .values(
                 message_count=TelegramUser.message_count + 1,
-                last_seen=datetime.now(timezone.utc),
+                last_seen=datetime.now(UTC),
             )
         )
         await self.session.flush()
