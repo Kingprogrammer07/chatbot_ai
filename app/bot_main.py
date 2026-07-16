@@ -21,6 +21,7 @@ from app.services.media.pdf_processor import PDFProcessor
 from app.services.messaging.admin_guide import AdminGuideService
 from app.services.messaging.admin_notifier import AdminNotifier
 from app.services.messaging.message_builder import MessageBuilder
+from app.services.messaging.send_guard import SendGuard
 from app.services.session.session_service import SessionService
 from app.telegram.client import build_client
 from app.telegram.handlers.admin_reply_handler import register_admin_reply_handler
@@ -42,6 +43,9 @@ async def run() -> None:
     client = build_client()
 
     # Build singletons
+    send_guard = SendGuard(
+        settings, client=client, admin_group_id=settings.ADMIN_GROUP_ID
+    )
     embedding_service = build_embedding_service()
     context_resolver = build_context_resolver()
     language_detector = LanguageDetector()
@@ -58,6 +62,7 @@ async def run() -> None:
         client=client,
         admin_group_id=settings.ADMIN_GROUP_ID,
         message_builder=message_builder,
+        send_guard=send_guard,
     )
 
     brain_service = BrainService(
@@ -81,8 +86,8 @@ async def run() -> None:
     )
 
     # Register handlers
-    register_private_handlers(client, brain_service)
-    register_media_handler(client, brain_service)
+    register_private_handlers(client, brain_service, send_guard)
+    register_media_handler(client, brain_service, send_guard)
     register_admin_reply_handler(client, learning_service, admin_notifier)
     register_group_handlers(client)
     register_self_command_handler(client, guide_service)

@@ -10,12 +10,15 @@ from pyrogram.types import Message
 
 from app.core.logging import logger
 from app.services.knowledge.brain_service import BrainService
+from app.services.messaging.send_guard import SendGuard
 from app.telegram.filters.is_media import private_media_filter
 
 MAX_MEDIA_BYTES = 20 * 1024 * 1024  # 20 MB
 
 
-def register_media_handler(app: Client, brain_service: BrainService) -> None:
+def register_media_handler(
+    app: Client, brain_service: BrainService, send_guard: SendGuard
+) -> None:
     @app.on_message(private_media_filter())
     async def handle_private_media(client: Client, message: Message) -> None:
         user = message.from_user
@@ -40,9 +43,7 @@ def register_media_handler(app: Client, brain_service: BrainService) -> None:
                 username=user.username,
             )
             if response.should_send and response.text:
-                await message.reply_text(
-                    response.text, disable_web_page_preview=True
-                )
+                await send_guard.reply(client, message, response.text)
         except Exception as e:
             logger.error(
                 f"media_handler error user_id={getattr(user, 'id', None)}: {e}"

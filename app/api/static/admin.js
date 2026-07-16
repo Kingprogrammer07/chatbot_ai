@@ -34,15 +34,30 @@ function adminApp() {
     users: { items: [], total: 0 },
     // Groups
     groups: { items: [], total: 0 },
-    groupModal: { open: false, form: { title: "", group_id: 0, group_type: "" } },
+    groupModal: {
+      open: false,
+      form: {
+        group_title: "",
+        group_username: "",
+        group_id: 0,
+        is_admin_group: false,
+        learn_from_group: false,
+      },
+    },
     // APIs
     apis: { items: [], total: 0 },
     apiModal: {
       open: false,
-      form: { name: "", method: "GET", url: "" },
+      form: {
+        name: "",
+        description: "",
+        base_url: "",
+        auth_type: "none",
+        auth_value: "",
+        endpoint_template: "",
+        timeout_seconds: 10,
+      },
       triggerStr: "",
-      headersStr: "",
-      bodyStr: "",
       mappingStr: "",
     },
     // Live
@@ -247,6 +262,15 @@ function adminApp() {
           await this.api("PATCH", `/knowledge/${this.kbEditor.id}`, body);
           this.showToast("Updated");
         } else {
+          // question_original is required by the API; derive it from the first
+          // filled question variant (uz → uz_cyr → ru → en).
+          const qo =
+            body.question_uz || body.question_uz_cyr || body.question_ru || body.question_en;
+          if (!qo) {
+            this.showToast("At least one question is required", "error");
+            return;
+          }
+          body.question_original = qo;
           await this.api("POST", `/knowledge/`, body);
           this.showToast("Created");
         }
@@ -349,12 +373,32 @@ function adminApp() {
     },
 
     openGroupModal() {
-      this.groupModal = { open: true, form: { title: "", group_id: 0, group_type: "" } };
+      this.groupModal = {
+        open: true,
+        form: {
+          group_title: "",
+          group_username: "",
+          group_id: 0,
+          is_admin_group: false,
+          learn_from_group: false,
+        },
+      };
     },
 
     async saveGroup() {
       try {
-        await this.api("POST", "/groups/", this.groupModal.form);
+        const f = this.groupModal.form;
+        if (!f.group_id) {
+          this.showToast("Group ID is required", "error");
+          return;
+        }
+        await this.api("POST", "/groups/", {
+          group_id: Number(f.group_id),
+          group_title: f.group_title || null,
+          group_username: f.group_username || null,
+          is_admin_group: !!f.is_admin_group,
+          learn_from_group: !!f.learn_from_group,
+        });
         this.groupModal.open = false;
         this.showToast("Group added");
         this.loadGroups();
@@ -388,10 +432,16 @@ function adminApp() {
     openAPIModal() {
       this.apiModal = {
         open: true,
-        form: { name: "", method: "GET", url: "" },
+        form: {
+          name: "",
+          description: "",
+          base_url: "",
+          auth_type: "none",
+          auth_value: "",
+          endpoint_template: "",
+          timeout_seconds: 10,
+        },
         triggerStr: "",
-        headersStr: "",
-        bodyStr: "",
         mappingStr: "",
       };
     },
@@ -403,12 +453,24 @@ function adminApp() {
 
     async saveAPI() {
       try {
+        const f = this.apiModal.form;
+        if (!f.name || !f.base_url) {
+          this.showToast("Name and Base URL are required", "error");
+          return;
+        }
         const body = {
-          ...this.apiModal.form,
-          trigger_keywords: this.apiModal.triggerStr.split(",").map((s) => s.trim()).filter(Boolean),
-          headers: this.parseJSON(this.apiModal.headersStr, null),
-          body_template: this.parseJSON(this.apiModal.bodyStr, null),
-          response_mapping: this.parseJSON(this.apiModal.mappingStr, null),
+          name: f.name,
+          description: f.description || null,
+          base_url: f.base_url,
+          auth_type: f.auth_type || "none",
+          auth_value: f.auth_value || null,
+          endpoint_template: f.endpoint_template || null,
+          timeout_seconds: Number(f.timeout_seconds) || 10,
+          trigger_keywords: this.apiModal.triggerStr
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          response_mapping: this.parseJSON(this.apiModal.mappingStr, {}),
         };
         await this.api("POST", "/external-apis/", body);
         this.apiModal.open = false;

@@ -27,4 +27,6 @@ class PendingQuestionResponse(BaseModel):
 
 class AnswerPayload(BaseModel):
     answer: str = Field(..., min_length=1)
-    answered_by: str = Field(..., min_length=1)
+    # Optional: the route falls back to the JWT subject when omitted, so the
+    # admin panel doesn't have to send it.
+    answered_by: str | None = Field(default=None, min_length=1)

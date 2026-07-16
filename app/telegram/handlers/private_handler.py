@@ -6,10 +6,13 @@ from pyrogram.types import Message
 
 from app.core.logging import logger
 from app.services.knowledge.brain_service import BrainService
+from app.services.messaging.send_guard import SendGuard
 from app.telegram.filters.is_private import private_text_filter
 
 
-def register_private_handlers(app: Client, brain_service: BrainService) -> None:
+def register_private_handlers(
+    app: Client, brain_service: BrainService, send_guard: SendGuard
+) -> None:
     @app.on_message(private_text_filter())
     async def handle_private_text(client: Client, message: Message) -> None:
         try:
@@ -22,7 +25,7 @@ def register_private_handlers(app: Client, brain_service: BrainService) -> None:
                 username=user.username,
             )
             if response.should_send and response.text:
-                await message.reply_text(response.text, disable_web_page_preview=True)
+                await send_guard.reply(client, message, response.text)
         except Exception as e:
             logger.error(
                 f"private_handler error user_id={getattr(message.from_user, 'id', None)}: {e}"

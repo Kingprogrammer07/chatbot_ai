@@ -28,6 +28,7 @@ class Keys:
     RATE_LIMIT: Final[str] = "ratelimit:{user_id}"
     EMBED_CACHE: Final[str] = "embed:{text_hash}"
     BOT_STATUS: Final[str] = "bot:status"
+    SEND_PAUSE: Final[str] = "bot:send_pause"
     GROUP_SYNC: Final[str] = "group:sync:{group_id}"
 
 

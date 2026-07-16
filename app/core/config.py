@@ -81,6 +81,16 @@ class Settings(BaseSettings):
     EMBED_CACHE_TTL: int = 3600
     MAX_MESSAGES_PER_MINUTE: int = 10
 
+    # Anti-ban / outbound send throttling (SendGuard)
+    SEND_RATE_PER_SEC: float = 1.0        # global cap: ~1 send/sec account-wide
+    SEND_MAX_RETRIES: int = 3             # attempts before giving up on a send
+    SEND_MAX_FLOODWAIT: int = 300         # drop a send if Telegram demands > this many seconds
+    SEND_PAUSE_SECONDS: int = 1800        # circuit-breaker cooldown after a PeerFlood
+    SEND_TYPING_ACTION: bool = True       # show "typing…" + human delay before replying
+    SEND_TYPING_BASE_DELAY: float = 0.8   # minimum pre-reply delay (seconds)
+    SEND_TYPING_MAX_DELAY: float = 4.0    # cap on the length-scaled delay (seconds)
+    SEND_TYPING_JITTER: float = 0.6       # extra random 0..N seconds so timing isn't robotic
+
     # Logging
     LOG_LEVEL: str = "INFO"
     LOG_DIR: str = "logs"
